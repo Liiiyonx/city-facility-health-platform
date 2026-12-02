@@ -45,6 +45,19 @@ export function seedDatabase(db) {
       });
     }
 
+    const organizations = [
+      ['org-city-maintenance', '城维工程有限公司', '施工单位', '李维修', '13800000001'],
+      ['org-osmanthus-property', '桂花苑物业服务中心', '物业', '钱物业', '13800000002'],
+      ['org-wenhui-property', '文晖公寓物业', '物业', '王物业', '13800000003'],
+      ['org-district-acceptance', '区级房屋安全巡查组', '验收机构', '何验收', '13800000004']
+    ];
+    for (const [id, name, type, contact, phone] of organizations) {
+      insert(db, 'organizations', {
+        id, name, type, contact, phone, active: 1,
+        created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+      });
+    }
+
     const regions = [
       ['region-demo', '杭州市某区（演示）', 'district', null],
       ['street-1', '试点街道', 'street', 'region-demo'],

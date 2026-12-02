@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "AI驱动的城建设施轻量化体检与健康评估平台首期本地演示原型",
+  "description": "城建设施轻量化体检与健康评估平台（规则辅助评估与治理闭环）",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.16.0 <25"
   },
   "scripts": {
     "start": "node src/server.js",
@@ -13,6 +13,9 @@
     "test": "node --test tests/*.test.js",
     "check": "node scripts/check-contract.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "browser:check": "node scripts/browser-check.mjs"
+    "browser:check": "node scripts/browser-check.mjs",
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/restore.mjs",
+    "video:narrate": "node scripts/demo-video-narration.mjs"
   }
 }

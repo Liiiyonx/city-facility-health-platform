@@ -38,10 +38,10 @@
         </section>
 
         <section class="mobile-card form-section">
-          <div class="section-heading"><span class="step-number">02</span><div><h2>照片与位置</h2><p>照片和位置均为选填，准确信息有助于核查</p></div></div>
+          <div class="section-heading"><span class="step-number">02</span><div><h2>照片与位置</h2><p>照片为选填，请填写或获取线索位置以便核查</p></div></div>
           <div class="upload-grid">
-            <label class="upload-tile"><input type="file" name="cameraPhoto" id="camera-input" accept="image/*" capture="environment" aria-label="拍照上传"><span class="upload-icon" data-icon="camera"></span><strong>拍照</strong><small>拍摄现场异常</small></label>
-            <label class="upload-tile"><input type="file" name="albumPhoto" id="album-input" accept="image/*" aria-label="从相册选择"><span class="upload-icon" data-icon="image"></span><strong>从相册选择</strong><small>支持 JPG / PNG</small></label>
+            <label class="upload-tile"><input type="file" name="cameraPhoto" id="camera-input" accept="image/jpeg,image/png,image/webp" capture="environment" aria-label="拍照上传"><span class="upload-icon" data-icon="camera"></span><strong>拍照</strong><small>拍摄现场异常</small></label>
+            <label class="upload-tile"><input type="file" name="albumPhoto" id="album-input" accept="image/jpeg,image/png,image/webp" aria-label="从相册选择"><span class="upload-icon" data-icon="image"></span><strong>从相册选择</strong><small>支持 JPG / PNG / WebP</small></label>
           </div>
           <div class="photo-preview" id="photo-preview" hidden><img id="photo-image" alt="待提交照片预览"><div><strong id="photo-name"></strong><span id="photo-size"></span></div><button class="remove-photo" type="button" data-action="remove-photo" aria-label="移除照片"><span data-icon="close"></span></button></div>
           <div class="location-box"><div class="location-title"><span data-icon="pin"></span><div><strong>线索位置</strong><small id="location-status">可定位，也可手动填写</small></div></div><button class="btn btn-location" type="button" data-action="locate"><span data-icon="locate"></span>获取定位</button></div>
@@ -75,7 +75,7 @@
     <section class="mobile-view" id="view-about" data-view="about">
       <div class="simple-page-head"><span class="eyebrow">ABOUT THE SERVICE</span><h1>关于公众服务</h1><p>让每一条市民线索都被认真核查。</p></div>
       <section class="mobile-card about-card"><img src="../assets/roof-inspection.svg" alt="设施巡检示意"><h2>共建设施健康防线</h2><p>公众服务用于收集城市设施异常线索。提交后，工作人员将结合现场核查情况更新处理状态与反馈。</p></section>
-      <section class="mobile-card about-list"><h2>服务说明</h2><div><span data-icon="check"></span><p>无需注册登录，凭报告编号查询。</p></div><div><span data-icon="check"></span><p>照片与位置可按实际情况选择提供。</p></div><div><span data-icon="check"></span><p>不公开内部缺陷、专家意见与建筑敏感信息。</p></div><div><span data-icon="shield"></span><p>请勿提交与设施隐患无关的个人信息。</p></div></section>
+      <section class="mobile-card about-list"><h2>服务说明</h2><div><span data-icon="check"></span><p>无需注册登录，凭报告编号查询。</p></div><div><span data-icon="check"></span><p>照片可选填，位置用于线索核查。</p></div><div><span data-icon="check"></span><p>不公开内部缺陷、专家意见与建筑敏感信息。</p></div><div><span data-icon="shield"></span><p>请勿提交与设施隐患无关的个人信息。</p></div></section>
       <div class="demo-disclaimer"><strong>本地演示环境 · 规则待专家评审</strong><p>平台提供 AI 辅助评估与线索流转演示，不构成正式安全鉴定。</p></div>
     </section>
   </main>

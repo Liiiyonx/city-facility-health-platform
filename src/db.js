@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
 import { seedDatabase } from './seed.js';
+import { hashPasswordSync } from './auth.js';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -13,7 +15,15 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL,
   role_label TEXT NOT NULL,
   org TEXT NOT NULL,
-  expertise TEXT NOT NULL DEFAULT '[]'
+  expertise TEXT NOT NULL DEFAULT '[]',
+  username TEXT UNIQUE,
+  password_hash TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  region_id TEXT,
+  last_login_at TEXT,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT
 );
 
 CREATE TABLE IF NOT EXISTS regions (
@@ -37,6 +47,8 @@ CREATE TABLE IF NOT EXISTS facilities (
   longitude REAL,
   latitude REAL,
   risk_grade TEXT NOT NULL DEFAULT 'I',
+  status TEXT NOT NULL DEFAULT '在用',
+  external_code TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (street_id) REFERENCES regions(id),
@@ -127,6 +139,7 @@ CREATE TABLE IF NOT EXISTS detections (
   model_version TEXT NOT NULL,
   review_status TEXT NOT NULL DEFAULT '待复核',
   created_at TEXT NOT NULL,
+  updated_at TEXT,
   FOREIGN KEY (analysis_id) REFERENCES analyses(id),
   FOREIGN KEY (facility_id) REFERENCES facilities(id),
   FOREIGN KEY (building_id) REFERENCES buildings(id),
@@ -194,6 +207,9 @@ CREATE TABLE IF NOT EXISTS workorders (
   building_id TEXT NOT NULL,
   component_id TEXT,
   grade TEXT NOT NULL,
+  source_type TEXT NOT NULL DEFAULT 'assessment',
+  source_id TEXT,
+  public_report_id TEXT,
   unit TEXT NOT NULL,
   owner TEXT NOT NULL,
   due_at TEXT NOT NULL,
@@ -243,6 +259,10 @@ CREATE TABLE IF NOT EXISTS public_reports (
   photo_path TEXT,
   quality_score REAL NOT NULL DEFAULT 0,
   confidence REAL NOT NULL DEFAULT 0,
+  workorder_id TEXT,
+  merged_into_id TEXT,
+  idempotency_key TEXT,
+  request_hash TEXT,
   status TEXT NOT NULL DEFAULT '待筛查',
   feedback TEXT NOT NULL DEFAULT '已提交，系统正在进行本地快速筛查。',
   created_at TEXT NOT NULL,
@@ -261,6 +281,104 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   after_json TEXT,
   summary TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  csrf_token TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS security_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  action TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  success INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS organizations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  contact TEXT,
+  phone TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (uploaded_by) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  entity_type TEXT,
+  entity_id TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS report_snapshots (
+  id TEXT PRIMARY KEY,
+  report_no TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  facility_id TEXT,
+  period_start TEXT,
+  period_end TEXT,
+  data_json TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (facility_id) REFERENCES facilities(id),
+  FOREIGN KEY (created_by) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS facility_changes (
+  id TEXT PRIMARY KEY,
+  facility_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  before_json TEXT,
+  after_json TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (facility_id) REFERENCES facilities(id),
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
@@ -293,16 +411,140 @@ export function parseJson(value, fallback = null) {
   }
 }
 
+function ensureColumn(db, table, column, definition) {
+  const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name));
+  if (!columns.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+export function migrateDatabase(db) {
+  const migrations = [
+    [1, '身份认证与安全审计', () => {
+      for (const [column, definition] of [
+        ['username', 'TEXT'], ['password_hash', 'TEXT'], ['active', 'INTEGER NOT NULL DEFAULT 1'],
+        ['must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['last_login_at', 'TEXT'],
+        ['failed_attempts', 'INTEGER NOT NULL DEFAULT 0'], ['locked_until', 'TEXT']
+      ]) ensureColumn(db, 'users', column, definition);
+      db.exec(`UPDATE users SET username = id WHERE username IS NULL OR username = ''`);
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_security_created ON security_events(created_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_login_attempts ON login_attempts(username, created_at)');
+    }],
+    [2, '设施主数据与组织', () => {
+      ensureColumn(db, 'facilities', 'status', "TEXT NOT NULL DEFAULT '在用'");
+      ensureColumn(db, 'facilities', 'external_code', 'TEXT');
+      ensureColumn(db, 'buildings', 'status', "TEXT NOT NULL DEFAULT '在用'");
+      ensureColumn(db, 'components', 'status', "TEXT NOT NULL DEFAULT '在用'");
+      db.exec('CREATE INDEX IF NOT EXISTS idx_facilities_status ON facilities(status, category)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_facility_changes ON facility_changes(facility_id, created_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_attachments_owner ON attachments(owner_type, owner_id)');
+    }],
+    [3, '工单来源与公众线索闭环', () => {
+      ensureColumn(db, 'workorders', 'source_type', "TEXT NOT NULL DEFAULT 'assessment'");
+      ensureColumn(db, 'workorders', 'source_id', 'TEXT');
+      ensureColumn(db, 'workorders', 'public_report_id', 'TEXT');
+      ensureColumn(db, 'public_reports', 'workorder_id', 'TEXT');
+      ensureColumn(db, 'public_reports', 'merged_into_id', 'TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_workorders_source ON workorders(source_type, source_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_public_report_order ON public_reports(workorder_id)');
+    }],
+    [4, '消息与报告快照', () => {
+      db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at, created_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_reports_type ON report_snapshots(type, created_at)');
+    }],
+    [5, '工单超时状态', () => {
+      ensureColumn(db, 'workorders', 'overdue', 'INTEGER NOT NULL DEFAULT 0');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_workorders_due ON workorders(due_at, overdue)');
+    }],
+    [6, '附件证据链与不可变报告快照', () => {
+      ensureColumn(db, 'attachments', 'category', "TEXT NOT NULL DEFAULT 'evidence'");
+      ensureColumn(db, 'attachments', 'media_id', 'TEXT');
+      ensureColumn(db, 'attachments', 'facility_id', 'TEXT');
+      ensureColumn(db, 'attachments', 'sealed_at', 'TEXT');
+      ensureColumn(db, 'attachments', 'sealed_by', 'TEXT');
+      ensureColumn(db, 'report_snapshots', 'version', 'INTEGER NOT NULL DEFAULT 1');
+      ensureColumn(db, 'report_snapshots', 'street_id', 'TEXT');
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_attachments_entity ON attachments(owner_type, owner_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_attachments_facility ON attachments(facility_id);
+        CREATE INDEX IF NOT EXISTS idx_attachments_media ON attachments(media_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_version ON report_snapshots(type, COALESCE(facility_id, ''),
+          COALESCE(period_start, ''), COALESCE(period_end, ''), COALESCE(street_id, ''), version);
+        CREATE TRIGGER IF NOT EXISTS trg_attachments_sealed_update BEFORE UPDATE ON attachments
+        WHEN OLD.sealed_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'sealed attachments are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_attachments_sealed_delete BEFORE DELETE ON attachments
+        WHEN OLD.sealed_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'sealed attachments are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_report_snapshots_update BEFORE UPDATE ON report_snapshots
+        BEGIN SELECT RAISE(ABORT, 'report snapshots are immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_report_snapshots_delete BEFORE DELETE ON report_snapshots
+        BEGIN SELECT RAISE(ABORT, 'report snapshots are immutable'); END;`);
+    }],
+    [7, '检测记录更新时间兼容', () => {
+      ensureColumn(db, 'detections', 'updated_at', 'TEXT');
+    }],
+    [8, '周期报告社区快照版本隔离', () => {
+      ensureColumn(db, 'report_snapshots', 'scope_id', 'TEXT');
+      db.exec(`DROP INDEX IF EXISTS idx_reports_version;
+        CREATE UNIQUE INDEX idx_reports_version ON report_snapshots(type, COALESCE(facility_id, ''),
+          COALESCE(period_start, ''), COALESCE(period_end, ''), COALESCE(street_id, ''),
+          COALESCE(scope_id, ''), version);`);
+    }],
+    [9, '账号辖区与公众上报幂等', () => {
+      ensureColumn(db, 'users', 'region_id', 'TEXT');
+      ensureColumn(db, 'public_reports', 'idempotency_key', 'TEXT');
+      ensureColumn(db, 'public_reports', 'request_hash', 'TEXT');
+      db.exec(`UPDATE users SET region_id = id WHERE region_id IS NULL AND role IN ('street', 'community')
+        AND EXISTS (SELECT 1 FROM regions r WHERE r.id = users.id AND r.level = users.role);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_public_idempotency ON public_reports(idempotency_key) WHERE idempotency_key IS NOT NULL`);
+    }]
+  ];
+  db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+  for (const [version, name, apply] of migrations) {
+    if (db.prepare('SELECT version FROM schema_migrations WHERE version = ?').get(version)) continue;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      apply();
+      db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
+        .run(version, name, new Date().toISOString());
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  // Repair a manually damaged/legacy table even when its migration version is already recorded.
+  if (!db.prepare('PRAGMA table_info(detections)').all().some((column) => column.name === 'updated_at')) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      ensureColumn(db, 'detections', 'updated_at', 'TEXT');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  const timestamp = new Date().toISOString();
+  db.exec(`INSERT OR IGNORE INTO organizations (id, name, type, contact, phone, active, created_at, updated_at)
+    SELECT id, org, CASE role WHEN 'property' THEN '物业' WHEN 'repair' THEN '施工单位' ELSE '管理部门' END,
+      NULL, NULL, 1, ?, ? FROM users WHERE org <> ''`, [timestamp, timestamp]);
+}
+
 export function openDatabase({ filename = ':memory:', seed = true } = {}) {
   if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
   const db = new DatabaseSync(filename);
-  db.exec('PRAGMA busy_timeout = 2000');
+  db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
-  const reportColumns = new Set(db.prepare('PRAGMA table_info(public_reports)').all().map((row) => row.name));
-  if (!reportColumns.has('photo_path')) {
-    db.exec('ALTER TABLE public_reports ADD COLUMN photo_path TEXT');
-  }
+  migrateDatabase(db);
   const count = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
-  if (seed && count === 0) seedDatabase(db);
+  if (seed && count === 0) {
+    seedDatabase(db);
+    migrateDatabase(db);
+  }
+  const admin = db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get();
+  if (admin && !db.prepare('SELECT password_hash FROM users WHERE id = ?').get(admin.id).password_hash) {
+    const password = process.env.INITIAL_ADMIN_PASSWORD || `City!${randomBytes(9).toString('base64url')}`;
+    db.prepare("UPDATE users SET username = COALESCE(username, 'admin'), password_hash = ?, must_change_password = 1 WHERE id = ?")
+      .run(hashPasswordSync(password), admin.id);
+    db.initialAdminPassword = password;
+  }
   return db;
 }

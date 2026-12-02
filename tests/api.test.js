@@ -28,10 +28,18 @@ async function request(base, path, { method = 'GET', user = 'gov-1', body, rawBo
   return { status: response.status, data, text, headers: response.headers };
 }
 
+function ensureOrganizations(db) {
+  const timestamp = new Date().toISOString();
+  db.prepare(`INSERT OR IGNORE INTO organizations (id, name, type, contact, phone, active, created_at, updated_at)
+    SELECT id, org, CASE role WHEN 'property' THEN '物业' WHEN 'repair' THEN '施工单位' ELSE '管理部门' END,
+      NULL, NULL, 1, ?, ? FROM users WHERE org <> ''`).run(timestamp, timestamp);
+}
+
 async function testServer(t, options = {}) {
   const uploadDir = mkdtempSync(join(tmpdir(), 'cityhealth-test-'));
   const db = options.db || openDatabase({ filename: ':memory:' });
-  const server = createPlatformServer({ db, uploadDir, ...options.server });
+  ensureOrganizations(db);
+  const server = createPlatformServer({ db, uploadDir, demoMode: true, ...options.server });
   t.after(async () => {
     await closeServer(server);
     rmSync(uploadDir, { recursive: true, force: true });
@@ -91,7 +99,8 @@ function parseCsv(text) {
 test('完整治理闭环：AI初判→专家复核→政府响应→工单→复检销号', async (t) => {
   const uploadDir = mkdtempSync(join(tmpdir(), 'cityhealth-test-'));
   const db = openDatabase({ filename: ':memory:' });
-  const server = createPlatformServer({ db, uploadDir });
+  ensureOrganizations(db);
+  const server = createPlatformServer({ db, uploadDir, demoMode: true });
   const { url } = await listen(server, 0);
   t.after(async () => {
     await closeServer(server);
@@ -101,6 +110,10 @@ test('完整治理闭环：AI初判→专家复核→政府响应→工单→复
   const health = await request(url, '/api/health', { user: null });
   assert.equal(health.status, 200);
   assert.equal(health.data.status, 'ok');
+  assert.equal(health.data.mode, 'local-demo', '演示模式应报告 local-demo');
+  const privateServer = await testServer(t, { server: { demoMode: false } });
+  const privateHealth = await request(privateServer.url, '/api/health', { user: null });
+  assert.equal(privateHealth.data.mode, 'local-private', 'DEMO_MODE=false 时不得声称 local-demo');
   const initialDashboard = await request(url, '/api/dashboard');
   assert.equal(initialDashboard.data.inspectionTrend.reduce((sum, item) => sum + item.count, 0), 6);
   const dashboardFacilities = await request(url, '/api/facilities');
@@ -123,7 +136,7 @@ test('完整治理闭环：AI初判→专家复核→政府响应→工单→复
     method: 'POST',
     body: { defectType: '混凝土剥落与露筋', severity: 95, componentImportance: 'structural', environment: 80, location: '南立面五层' }
   });
-  assert.equal(analyzed.status, 200);
+  assert.equal(analyzed.status, 200, JSON.stringify(analyzed.data));
   assert.equal(analyzed.data.assessment.aiGrade, 'IV');
   assert.ok(Array.isArray(analyzed.data.assessment.reasons), '新评估的 reasons 必须对外返回数组');
   assert.equal(analyzed.data.detection.type, 'spall');
@@ -171,8 +184,9 @@ test('完整治理闭环：AI初判→专家复核→政府响应→工单→复
       requirement: '落实临时管控并完成专业维修。'
     }
   });
-  assert.equal(createdOrder.status, 200);
-  for (const status of ['待接单', '处理中', '待复检']) {
+  assert.equal(createdOrder.status, 200, JSON.stringify(createdOrder.data));
+  assert.equal(createdOrder.data.status, '待接单', '存在维修账号时应自动派发');
+  for (const status of ['处理中', '待复检']) {
     const updated = await request(url, `/api/workorders/${createdOrder.data.id}`, { method: 'PATCH', body: { status, note: '测试推进' } });
     assert.equal(updated.status, 200);
   }
@@ -207,9 +221,10 @@ test('完整治理闭环：AI初判→专家复核→政府响应→工单→复
 test('公众端只返回脱敏状态且按角色隔离设施', async (t) => {
   const uploadDir = mkdtempSync(join(tmpdir(), 'cityhealth-test-'));
   const db = openDatabase({ filename: ':memory:' });
+  ensureOrganizations(db);
   db.prepare('INSERT INTO users (id, name, role, role_label, org, expertise) VALUES (?, ?, ?, ?, ?, ?)')
     .run('street-2', '滨水街道测试用户', 'street', '街道管理人员', '滨水街道', '[]');
-  const server = createPlatformServer({ db, uploadDir });
+  const server = createPlatformServer({ db, uploadDir, demoMode: true });
   const { url } = await listen(server, 0);
   t.after(async () => {
     await closeServer(server);
@@ -407,17 +422,21 @@ test('公众照片落盘且进度查询不读取 photo_data', async (t) => {
   assert.equal(row.photo_path.split(/[\\/]/).includes('..'), false, 'photo_path 不得路径穿越');
   assert.deepEqual(readFileSync(join(uploadDir, row.photo_path)), bytes);
 
-  db.setAuthorizer((action, table, column) => {
-    if (action === sqliteConstants.SQLITE_READ && table === 'public_reports' && column === 'photo_data') {
-      return sqliteConstants.SQLITE_DENY;
-    }
-    return sqliteConstants.SQLITE_OK;
-  });
+  // Node 22 的 node:sqlite 无 setAuthorizer：缺少它时退化为仅校验响应字段。
+  const hasAuthorizer = typeof db.setAuthorizer === 'function';
+  if (hasAuthorizer) {
+    db.setAuthorizer((action, table, column) => {
+      if (action === sqliteConstants.SQLITE_READ && table === 'public_reports' && column === 'photo_data') {
+        return sqliteConstants.SQLITE_DENY;
+      }
+      return sqliteConstants.SQLITE_OK;
+    });
+  }
   let queried;
   try {
     queried = await request(url, `/api/public/reports/${created.data.code}`, { user: null });
   } finally {
-    db.setAuthorizer(null);
+    if (hasAuthorizer) db.setAuthorizer(null);
   }
   assert.equal(queried.status, 200, '公开查询不得读取 photo_data');
   assert.deepEqual(Object.keys(queried.data).sort(), ['code', 'createdAt', 'feedback', 'status', 'type', 'updatedAt'].sort());
@@ -471,6 +490,31 @@ test('专家降级仅取消待响应任务且保留审计，已响应任务不�
   assert.equal(secondDowngrade.status, 200);
   const respondedAfter = db.prepare("SELECT status, responded_at, action FROM responses WHERE id = 'response-2'").get();
   assert.deepEqual(respondedAfter, respondedBefore, '已响应任务不得因降级被取消或改写响应记录');
+});
+
+test('专家复核支持III级并拒绝非法等级', async (t) => {
+  const { db, url } = await testServer(t);
+  const analyzed = await request(url, '/api/inspections/insp-extra-3/analyze', {
+    method: 'POST',
+    body: { defectType: 'spall', severity: 65, componentImportance: 'medium', environment: 30 }
+  });
+  assert.equal(analyzed.status, 200, JSON.stringify(analyzed.data));
+  const review = analyzed.data.review;
+  assert.ok(review);
+  const invalid = await request(url, `/api/reviews/${review.id}`, {
+    method: 'PATCH', user: 'expert-1', body: { status: '复核中', expertGrade: 'V' }
+  });
+  assert.equal(invalid.status, 400);
+  const accepted = await request(url, `/api/reviews/${review.id}`, {
+    method: 'PATCH', user: 'expert-1', body: { status: '待接单' }
+  });
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.data));
+  const completed = await request(url, `/api/reviews/${review.id}`, {
+    method: 'PATCH', user: 'expert-1',
+    body: { status: '已完成', conclusion: '确认III级', opinion: '现场复核确认需要专业处置。', expertGrade: 'III' }
+  });
+  assert.equal(completed.status, 200, JSON.stringify(completed.data));
+  assert.equal(db.prepare('SELECT expert_grade FROM reviews WHERE id = ?').get(review.id).expert_grade, 'III');
 });
 
 test('检测修正后可重新评估，已进入治理流程的记录保持锁定', async (t) => {
@@ -545,6 +589,79 @@ test('HTML CSP、JSON/CSV nosniff 与 CSV 公式注入防护', async (t) => {
   }
 });
 
+test('台账参数化模型、航线净空和设施范围隔离', async (t) => {
+  const { url } = await testServer(t);
+  const response = await request(url, '/api/facilities/fac-1/model', { user: 'pilot-1' });
+  assert.equal(response.status, 200);
+  assert.equal(response.data.modelVersion, 'PARAMETRIC-DEMO-0.1');
+  assert.equal(response.data.buildings.length, 2);
+  assert.ok(response.data.buildings.every(building => building.modelId && building.position && building.components.length === 2));
+  assert.deepEqual(response.data.validation, { buildingCountMatches: true, componentCountMatches: true, allRoutesClear: true });
+  assert.ok(response.data.routes.every(route => route.collisionCheck.passed && route.collisionCheck.minimumClearanceMeters >= 2));
+  assert.match(response.data.disclaimer, /真实飞行/);
+  assert.equal((await request(url, '/api/facilities/fac-3/model', { user: 'street-1' })).status, 403);
+  assert.equal((await request(url, '/api/facilities/fac-1/model', { user: 'repair-1' })).status, 403);
+});
+
+test('缺陷尺寸标定落库且不改变健康评分，治理后记录锁定', async (t) => {
+  const { db, url } = await testServer(t);
+  const before = db.prepare("SELECT total_score, ai_grade FROM assessments WHERE detection_id = 'det-6'").get();
+  const calibrated = await request(url, '/api/detections/det-6/calibration', {
+    method: 'PATCH', user: 'expert-1',
+    body: { imageWidthPx: 4000, imageHeightPx: 3000, referenceLengthPx: 500, referenceLengthMeters: 1 }
+  });
+  assert.equal(calibrated.status, 200);
+  assert.equal(calibrated.data.geometry.calibrated, true);
+  assert.equal(calibrated.data.geometry.unit, 'm');
+  assert.equal(calibrated.data.geometry.calibration.method, '参照物尺度');
+  assert.equal(calibrated.data.assessmentUnchanged, true);
+  const after = db.prepare("SELECT total_score, ai_grade FROM assessments WHERE detection_id = 'det-6'").get();
+  assert.deepEqual(after, before);
+  assert.ok(db.prepare("SELECT id FROM audit_logs WHERE action = '标定缺陷尺寸' AND object_id = 'det-6'").get());
+  const invalid = await request(url, '/api/detections/det-6/calibration', {
+    method: 'PATCH', user: 'expert-1', body: { imageWidthPx: 4000, imageHeightPx: 3000, referenceLengthPx: 500 }
+  });
+  assert.equal(invalid.status, 400);
+  const locked = await request(url, '/api/detections/det-2/calibration', {
+    method: 'PATCH', user: 'expert-1',
+    body: { imageWidthPx: 4000, imageHeightPx: 3000, referenceLengthPx: 500, referenceLengthMeters: 1 }
+  });
+  assert.equal(locked.status, 409);
+  assert.equal(locked.data.error.code, 'ASSESSMENT_LOCKED');
+});
+
+test('设施时间线按业务时间排序并保留AI、专家与闭环节点', async (t) => {
+  const { url } = await testServer(t);
+  const response = await request(url, '/api/facilities/fac-1/timeline');
+  assert.equal(response.status, 200);
+  assert.equal(response.data.facilityName, '桂花苑小区');
+  assert.ok(response.data.events.length >= 8);
+  const times = response.data.events.map(event => Date.parse(event.at));
+  assert.deepEqual(times, [...times].sort((a, b) => a - b));
+  assert.ok(response.data.events.some(event => event.stage === 'detection' && event.aiGrade === 'II'));
+  assert.ok(response.data.events.some(event => event.stage === 'acceptance' && event.resolved));
+  assert.equal(response.data.currentGrade, 'I');
+  assert.equal(response.data.ledgerGrade, 'II');
+  assert.match(response.data.disclaimer, /不代表真实设施检测历史/);
+  assert.equal((await request(url, '/api/facilities/fac-3/timeline', { user: 'street-1' })).status, 403);
+});
+
+test('旧检测表自动补齐标定时间字段且保留既有记录', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'cityhealth-migration-'));
+  const filename = join(directory, 'legacy.sqlite');
+  let db = openDatabase({ filename });
+  db.exec('ALTER TABLE detections DROP COLUMN updated_at');
+  db.prepare('DELETE FROM schema_migrations WHERE version = 7').run();
+  db.close();
+  db = openDatabase({ filename });
+  t.after(() => {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  assert.ok(db.prepare('PRAGMA table_info(detections)').all().some(column => column.name === 'updated_at'));
+  assert.ok(db.prepare("SELECT id FROM detections WHERE id = 'det-1'").get());
+});
+
 test('HTTP 边界：415、空 JSON 体、非法百分号与 SQLite UNIQUE 冲突', async (t) => {
   const { db, url } = await testServer(t);
   const unsupported = await request(url, '/api/public/reports', {
@@ -602,6 +719,7 @@ test('工单列表按当前用户处置单位隔离且不产生缺失字段', as
   const { db, url } = await testServer(t);
   db.prepare('INSERT INTO users (id, name, role, role_label, org, expertise) VALUES (?, ?, ?, ?, ?, ?)')
     .run('repair-2', '其他维修测试', 'repair', '维修施工单位', '其他施工单位', '[]');
+  ensureOrganizations(db);
   const created = await request(url, '/api/workorders', {
     method: 'POST',
     body: {
@@ -638,7 +756,7 @@ test('演示角色切换返回统一会话字段', async (t) => {
 test('数据库忙碌超时与关键查询索引存在', (t) => {
   const db = openDatabase({ filename: ':memory:', seed: false });
   t.after(() => db.close());
-  assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout, 2000);
+  assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout, 5000);
   const requiredIndexes = [
     ['detections', ['facility_id']],
     ['workorder_events', ['workorder_id', 'created_at']],

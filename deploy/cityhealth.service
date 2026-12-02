@@ -1,0 +1,31 @@
+[Unit]
+Description=City Facility Health Platform
+After=network.target
+
+[Service]
+Type=simple
+User=cityhealth
+Group=cityhealth
+WorkingDirectory=/opt/cityhealth
+EnvironmentFile=-/etc/cityhealth/cityhealth.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node src/server.js
+Restart=on-failure
+RestartSec=5
+# 应用在 SIGTERM 时关闭 HTTP 与 SQLite 连接。
+KillMode=mixed
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/cityhealth/data
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

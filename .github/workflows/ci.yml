@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      browser:
+        description: 同时运行真实 Chromium 浏览器验收
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Node ${{ matrix.node }} / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['22.16.0', '24.22.1']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      DEMO_MODE: 'true'
+      COOKIE_SECURE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # 当前产品无第三方 npm 运行时依赖；保留安装步骤以验证包清单与 npm 环境。
+      - name: Install
+        run: npm install --ignore-scripts --no-audit --no-fund --no-package-lock
+      - name: Syntax checks
+        run: node --check scripts/backup.mjs && node --check scripts/restore.mjs
+        shell: bash
+      - name: Unit and API tests
+        run: npm test
+      - name: Static contract check
+        run: npm run check
+      - name: HTTP and asset smoke
+        run: npm run smoke
+
+  browser:
+    name: Optional browser acceptance
+    if: github.event_name == 'workflow_dispatch' && inputs.browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEMO_MODE: 'true'
+      COOKIE_SECURE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install browser test tooling
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --no-package-lock
+          npm install --no-save --ignore-scripts --no-audit --no-fund --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: Browser acceptance
+        run: npm run browser:check
+      - name: Upload browser artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-artifacts
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

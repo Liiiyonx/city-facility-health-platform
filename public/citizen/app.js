@@ -18,7 +18,7 @@ const queryResult = $('#query-result');
 const queryInput = $('#query-code');
 const state = {
   communities: [], buildings: [], photo: null, submission: null,
-  activeTab: 'report', contextLoaded: false
+  activeTab: 'report', contextLoaded: false, idempotencyKey: '', idempotencyFingerprint: '', querySequence: 0
 };
 
 document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
@@ -91,30 +91,36 @@ function readAsDataUrl(file) {
 }
 
 async function compressPhoto(file) {
-  if (!file.type.startsWith('image/')) throw new Error('请选择 JPG、PNG 等图片文件。');
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!allowedTypes.includes(file.type)) throw new Error('请选择 JPG、PNG 或 WebP 图片文件。');
   if (file.size > 10 * 1024 * 1024) throw new Error('照片大小不能超过 10MB。');
-  if (file.size <= 1024 * 1024 && /^image\/(jpeg|png|webp)$/.test(file.type)) return readAsDataUrl(file);
   const source = await readAsDataUrl(file);
-  try {
-    const image = await new Promise((resolve, reject) => {
-      const element = new Image();
-      element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error('图片格式无法识别。'));
-      element.src = source;
-    });
-    const ratio = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.78);
-  } catch (error) {
-    if (/格式/.test(error.message)) throw error;
-    return source;
-  }
+  const binary = atob(source.slice(source.indexOf(',') + 1));
+  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  const signature = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+    ? 'image/jpeg'
+    : bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+      ? 'image/png'
+      : bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+        ? 'image/webp'
+        : '';
+  if (signature !== file.type) throw new Error('图片内容与格式不符，请重新选择。');
+  const image = await new Promise((resolve, reject) => {
+    const element = new Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(new Error('图片无法解码，请重新选择。'));
+    element.src = source;
+  });
+  if (file.size <= 1024 * 1024) return source;
+  const ratio = Math.min(1, 1280 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.78);
 }
 
 async function choosePhoto(file) {
@@ -194,6 +200,14 @@ function setSubmitting(busy) {
   submitButton.innerHTML = busy ? '<span class="spinner" style="width:17px;height:17px;border-color:rgba(255,255,255,.3);border-top-color:#fff"></span><span>正在提交…</span>' : `${icon('send')}<span>提交隐患线索</span>`;
 }
 
+function createIdempotencyKey() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  globalThis.crypto?.getRandomValues?.(bytes);
+  for (let index = 0; index < bytes.length; index += 1) bytes[index] ||= Math.floor(Math.random() * 256);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 async function submitReport(event) {
   event.preventDefault();
   if (!validateReport()) {
@@ -203,7 +217,7 @@ async function submitReport(event) {
     return;
   }
   const values = Object.fromEntries(new FormData(form).entries());
-  const body = {
+  const fingerprint = JSON.stringify({
     type: values.type,
     description: values.description.trim(),
     location: locationInput.value.trim(),
@@ -211,12 +225,19 @@ async function submitReport(event) {
     buildingId: values.buildingId || '',
     photoData: state.photo?.dataUrl || '',
     contact: (values.contact || '').trim()
-  };
+  });
+  if (!state.idempotencyKey || state.idempotencyFingerprint !== fingerprint) {
+    state.idempotencyKey = createIdempotencyKey();
+    state.idempotencyFingerprint = fingerprint;
+  }
+  const body = { ...JSON.parse(fingerprint), idempotencyKey: state.idempotencyKey };
   setSubmitting(true);
   submitError.hidden = true;
   try {
     const result = await api('/api/public/reports', { method: 'POST', body });
     state.submission = { ...result, type: body.type };
+    state.idempotencyKey = '';
+    state.idempotencyFingerprint = '';
     queryInput.value = result.code || '';
     renderSuccess();
     setTab('report');
@@ -249,6 +270,8 @@ function renderSuccess() {
 
 function newReport() {
   state.submission = null;
+  state.idempotencyKey = '';
+  state.idempotencyFingerprint = '';
   $('#success-panel')?.remove();
   form.reset();
   removePhoto();
@@ -301,11 +324,14 @@ async function queryReport(code = queryInput.value) {
   const value = String(code || '').trim();
   if (!value) { toast('请输入报告编号', 'error'); queryInput.focus(); return; }
   queryInput.value = value;
+  const sequence = ++state.querySequence;
   renderQueryLoading();
   try {
     const report = await api(`/api/public/reports/${encodeURIComponent(value)}`);
-    renderQueryResult(report);
-  } catch (error) { renderQueryError(error.message); }
+    if (sequence === state.querySequence) renderQueryResult(report);
+  } catch (error) {
+    if (sequence === state.querySequence) renderQueryError(error.message);
+  }
 }
 
 communitySelect.addEventListener('change', updateBuildings);

@@ -1,0 +1,38 @@
+# 复制到 /etc/nginx/sites-available/cityhealth 并建立软链接。
+# 将 cityhealth.example 替换为实际域名；证书路径由证书签发工具确认。
+server {
+    listen 80;
+    server_name cityhealth.example;
+    # ACME 挑战目录按所用证书工具调整；仅允许此目录通过 HTTP。
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name cityhealth.example;
+
+    ssl_certificate     /etc/letsencrypt/live/cityhealth.example/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/cityhealth.example/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # 上传与复检照片按请求体计算；留出代理开销。
+    client_max_body_size 26m;
+    proxy_read_timeout 120s;
+
+    # 443 端口用 $host 即可；若改监听非 443 端口（如 8443），必须换成 $http_host，
+    # 否则 Host 丢掉端口号、与浏览器的 Origin 不相等，所有写操作返回 403 ORIGIN_REJECTED。
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # 当前应用的详情健康接口为匿名可访问，且包含表数量/上传容量等内部统计。
+    # 仅供本机运维：直接 curl http://127.0.0.1:3000/api/health/detail；不向公网转发。
+    location = /api/health/detail { return 404; }
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+    }
+}

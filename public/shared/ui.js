@@ -22,6 +22,9 @@ const ICONS = {
   pin: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   camera: '<path d="M14.5 4h-5L7 7H3a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-4l-2.5-3Z"/><circle cx="12" cy="13" r="4"/>',
+  drone: '<path d="m8 9-3-3M16 9l3-3M9 16l-3 3M15 16l3 3"/><rect x="8" y="8" width="8" height="8" rx="3"/><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><circle cx="12" cy="12" r="1.5"/>',
+  play: '<path d="m8 5 11 7-11 7Z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
   locate: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
   send: '<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>',
@@ -29,13 +32,19 @@ const ICONS = {
   filter: '<path d="M4 5h16M7 12h10M10 19h4"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
   file: '<path d="M14 2H5a1 1 0 0 0-1 1v18a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V8l-6-6Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>',
   layers: '<path d="m12 2 10 5-10 5L2 7l10-5ZM2 12l10 5 10-5M2 17l10 5 10-5"/>',
   activity: '<path d="M2 12h4l3-8 6 16 3-8h4"/>',
   external: '<path d="M14 3h7v7M21 3l-9 9M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/>',
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1V10Z"/>',
-  spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/>'
+  spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/>',
+  tour: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/>',
+  focus: '<path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><circle cx="12" cy="12" r="3"/>',
+  car: '<path d="m5 11 1.5-4h11L19 11M3 11h18v7H3zM5 18v2M19 18v2"/><circle cx="7" cy="14.5" r="1"/><circle cx="17" cy="14.5" r="1"/>',
+  mouse: '<rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7M6 9h12"/>'
 };
 
 export function icon(name, className = '') {
@@ -131,7 +140,7 @@ export function toast(message, type = 'success') {
   setTimeout(() => { el.classList.add('is-leaving'); setTimeout(() => el.remove(), 220); }, 3800);
 }
 
-export function openModal({ title, content, footer = '', wide = false, drawer = false, onOpen } = {}) {
+export function openModal({ title, content, footer = '', wide = false, drawer = false, onOpen, returnFocus = null } = {}) {
   closeModal();
   document.querySelectorAll('.modal-overlay.is-leaving').forEach(el => el.remove());
   const overlay = document.createElement('div');
@@ -142,7 +151,7 @@ export function openModal({ title, content, footer = '', wide = false, drawer = 
   document.body.append(overlay);
   document.body.classList.add('modal-open');
   requestAnimationFrame(() => overlay.classList.add('is-open'));
-  const previous = document.activeElement;
+  const previous = returnFocus || document.activeElement;
   overlay._returnFocus = previous;
   overlay.addEventListener('click', event => { if (event.target === overlay || event.target.closest('[data-close-modal]')) closeModal(); });
   overlay.addEventListener('keydown', event => {
@@ -155,8 +164,14 @@ export function openModal({ title, content, footer = '', wide = false, drawer = 
       if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }
   });
+  const onDocumentKeyDown = event => {
+    if (event.key === 'Escape' && document.querySelector('.modal-overlay:not(.is-leaving)') === overlay) closeModal();
+  };
+  document.addEventListener('keydown', onDocumentKeyDown);
+  overlay._removeDocumentKeyDown = () => document.removeEventListener('keydown', onDocumentKeyDown);
   setTimeout(() => (overlay.querySelector('input, select, textarea, button') || overlay).focus(), 40);
-  if (onOpen) onOpen(overlay.querySelector('.modal'));
+  const cleanup = onOpen?.(overlay.querySelector('.modal'));
+  if (typeof cleanup === 'function') overlay._cleanup = cleanup;
   return () => closeModal();
 }
 
@@ -167,6 +182,8 @@ export function closeModal() {
     const returnFocus = overlay._returnFocus;
     overlay.inert = true;
     overlay.setAttribute('aria-hidden', 'true');
+    overlay._cleanup?.();
+    overlay._removeDocumentKeyDown?.();
     overlay.classList.add('is-leaving');
     setTimeout(() => {
       overlay.remove();
