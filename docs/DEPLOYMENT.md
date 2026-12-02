@@ -154,6 +154,20 @@ curl -fsS http://127.0.0.1:3000/api/health/detail
 
 用浏览器登录后检查 Cookie 中 `cityhealth_session` 具有 `Secure; HttpOnly; SameSite=Strict`。HTTPS 下登录失败/立即退出时优先检查 `COOKIE_SECURE` 和证书信任。
 
+### 4.1 安全组未放行时的 SSH 隧道访问
+
+云安全组只放行 22/80/443、而应用监听独立 HTTPS 端口（如 8443）时，运维可从本机用隧道访问，无需改动服务器边界：
+
+```bash
+ssh -N -L 8443:127.0.0.1:8443 <运维账号>@<服务器地址>
+```
+
+浏览器打开 `https://localhost:8443/admin/` 与 `/citizen/`；`/api/health/detail` 仍由反代返回 404，需在应用主机本机查看。
+
+Windows 开发机可用 `start-cityhealth-tunnel.cmd`（等价于上面一条命令，额外做断线重连）。该启动器与配套脚本放在仓库外的用户目录，口令只从用户级 secrets 文件读取，不写进项目、命令行或日志。若本地 8443 已被占用，启动器自动改用 18444 并打印实际端口。
+
+隧道只是运维访问通道，不是对外服务方式：给他人提供访问仍需放行端口、配置证书并复验写操作。
+
 ## 5. Windows 私有部署
 
 ### 5.1 本机演示/验收
