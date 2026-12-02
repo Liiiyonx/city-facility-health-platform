@@ -76,6 +76,7 @@ sudo chown root:cityhealth /etc/cityhealth/cityhealth.env
 
 ```dotenv
 DEMO_MODE=false
+ROLE_DIRECTORY=false
 HOST=127.0.0.1
 PORT=3000
 COOKIE_SECURE=true
@@ -83,6 +84,7 @@ SESSION_DAYS=7
 ```
 
 - **`DEMO_MODE=false`**：关闭一键角色切换与 `x-user-id` 身份通道。
+- **`ROLE_DIRECTORY=false`**：登录页不出现账号清单。需要给交付对象展示可登录角色时改为 `true`，见 3.3。
 - **`COOKIE_SECURE=true`**：仅用于 HTTPS；若先用 HTTP 做连通性检查，可临时设 `false`，正式验收前必须改回并重启。HTTPS 下误设 `false` 会丢失 Secure 保护。
 - `INITIAL_ADMIN_PASSWORD` 不要写入配置文件。留空时服务生成随机密码并写入 `data/initial-admin-password.txt`。
 - systemd 的 `EnvironmentFile` 不是 shell，值不要加引号或变量插值。
@@ -109,7 +111,38 @@ sudo cat /opt/cityhealth/data/initial-admin-password.txt
 
 该命令只允许受控运维人员执行。登录后立即改密并删除文件；不要通过聊天工具转发密码。
 
-### 3.3 启动、停止与日志
+### 3.3 开通多角色真实账号
+
+安全模式下没有免密身份：专家、政府、街道、社区、巡检、物业、施工、验收等角色必须由运维**显式建号**后才能登录。`npm run role-accounts` 为每个在职角色生成 `demo-<账号id>` 用户名和随机强口令，并把口令写入**项目目录之外**的口令卡（脚本拒绝写进仓库，也不打印到终端）。
+
+```bash
+# 口令卡目录：属主必须与服务 User 一致，否则脚本无法写入
+# $NODE 取 3.2 中确认的实际 Node 绝对路径（模板里的 /usr/bin/node 未必存在）
+sudo install -d -m 0700 -o cityhealth -g cityhealth /var/lib/cityhealth-secrets
+cd /opt/cityhealth
+sudo -u cityhealth "$NODE" scripts/role-accounts.mjs \
+  --out /var/lib/cityhealth-secrets/role-accounts.txt
+```
+
+重复执行会跳过已有登录的账号（口令不变）；`--rotate` 重新发口令并覆盖口令卡；`--revoke <账号id|all>` 清空该角色的用户名与口令哈希，使其立即无法登录。
+
+通过受控渠道把口令卡取回到运维人员本机保存，然后删除服务器上的副本：
+
+```bash
+sudo cat /var/lib/cityhealth-secrets/role-accounts.txt   # 复制或 scp 走，不落聊天记录
+sudo rm -f /var/lib/cityhealth-secrets/role-accounts.txt
+sudo rmdir /var/lib/cityhealth-secrets
+```
+
+服务器上只保留 scrypt 口令哈希，不保留明文口令。想让登录页显示这份角色清单（**只给用户名，不给口令**），在 `/etc/cityhealth/cityhealth.env` 追加并重启：
+
+```dotenv
+ROLE_DIRECTORY=true
+```
+
+`ROLE_DIRECTORY` 只在 `DEMO_MODE=false` 时有意义，默认 `false` 时 `/api/auth/demo-users` 返回 404。开启后该端点变为纯只读：响应中 `demoPassword` 恒为 `null`、`passwordless` 恒为 `false`，匿名访问不会写 `users` 表，`POST /api/auth/demo` 与 `PUT /api/session` 仍返回 403。前端据此把面板标题显示为「角色账号」，点击只填入用户名并聚焦口令框，由使用者从口令卡输入。
+
+### 3.4 启动、停止与日志
 
 ```bash
 sudo systemctl restart cityhealth
@@ -184,7 +217,7 @@ Copy-Item .env.example .env
 
 1. 安装 Node 22.16+ 或 24.x，创建低权限服务账号，例如 `NT SERVICE\CityHealth` 或专用域账号。
 2. 将发布包解压到 `C:\Apps\CityHealth`，仅服务账号对 `data\` 有修改权限。
-3. 从 `.env.example` 创建 `.env`，设置 `DEMO_MODE=false`、`HOST=127.0.0.1`、`COOKIE_SECURE=true`。
+3. 从 `.env.example` 创建 `.env`，设置 `DEMO_MODE=false`、`ROLE_DIRECTORY=false`、`HOST=127.0.0.1`、`COOKIE_SECURE=true`。需要给交付对象展示角色清单时按 3.3 开启 `ROLE_DIRECTORY=true`，并在服务账号可写的目录外另建口令卡路径（例如 `C:\Apps\CityHealthSecrets\`，ACL 只给服务账号和管理员）。
 4. 配置 IIS ARR 或 Nginx for Windows 作为本机 HTTPS 反代，绑定组织证书并限制外网来源；不要直接把 Node 的 3000 端口开放给网络。
 5. 用任务计划程序创建“计算机启动时启动”任务：程序填写 `powershell.exe` 绝对路径，参数 `-NoProfile -ExecutionPolicy Bypass -File "C:\Apps\CityHealth\deploy\windows-start.ps1" -Secure`，起始位置 `C:\Apps\CityHealth`。启动器会把 `.env` 的键值注入 Node 子进程，`-Secure` 强制关闭演示身份并启用 Secure Cookie。任务使用低权限账号，不勾选“使用最高权限运行”，不授予管理员交互登录权限；服务账号只需读取应用/`.env`，仅对 `data\` 有写权限。
 6. 通过受控渠道设置首次管理员密码；或者首次启动后读取 `data\initial-admin-password.txt`。初始密码不要保存在 `.env`、脚本或任务参数中。
@@ -325,6 +358,9 @@ CLI 会拒绝覆盖任何已有目标，检查源库与输出库的 `PRAGMA inte
 | 演示模式拒绝非本机监听 | `DEMO_MODE=true` + `HOST=0.0.0.0` | 改回回环 + HTTPS 反代；安全部署设 `DEMO_MODE=false` |
 | 登录后立即退出/无法保持会话 | HTTP 下 `COOKIE_SECURE=true`、证书不受信、反代 Host 错误 | 本机 HTTP 临时 `false`；HTTPS 必须 `true`；保留正确 Host |
 | 写请求 403 CSRF_FAILED | 缺 `X-CSRF-Token`、会话过期、跨站 Origin | 刷新登录；安全模式不要用 `x-user-id`；检查前端同源访问 |
+| 登录页没有角色清单 | `ROLE_DIRECTORY` 未开，或 `DEMO_MODE=true` 时标题应为「演示账号」 | 安全部署按 3.3 设 `ROLE_DIRECTORY=true` 并重启 |
+| 点角色按钮提示「该角色尚未开通登录」 | 该角色 `username`/`password_hash` 为空 | 按 3.3 执行 `role-accounts.mjs`；被 `--revoke` 过的账号需重新建号 |
+| 角色账号登录报「用户名或密码错误」 | 口令卡是旧版本（已 `--rotate`），或账号被停用 | 用最新口令卡；确认 `users.active=1` 与 `locked_until`；连续失败会临时锁定 |
 | 写请求 403 ORIGIN_REJECTED（仅非 443 端口） | 反代 `Host` 头被 `$host` 去掉端口，与浏览器 `Origin` 不相等 | 改为 `proxy_set_header Host $http_host`，`nginx -t` 后 reload |
 | 公众照片/附件 404 | `data/uploads/` 缺失、恢复不完整、权限不足 | 从同批次备份恢复，校验文件与哈希 |
 | SQLite 锁/503 | 多进程写同库、长事务、备份/杀毒扫描 | 保持单实例，停掉多余进程，检查磁盘 I/O；勿盲目删 WAL |

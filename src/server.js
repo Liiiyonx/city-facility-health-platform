@@ -155,12 +155,14 @@ export function createPlatformServer({
   uploadDir = DEFAULT_UPLOAD_DIR,
   host = '127.0.0.1',
   demoMode = process.env.DEMO_MODE === 'true',
+  roleDirectory = process.env.ROLE_DIRECTORY === 'true',
   rateLimit = {},
   ops = createOpsState(),
   runDueTasksOnStart = true
 } = {}) {
   assertDemoHost(host, demoMode);
   db.demoMode = demoMode;
+  db.roleDirectory = roleDirectory;
   mkdirSync(uploadDir, { recursive: true });
   const routes = buildRoutes({ db, uploadDir, ops });
   const consumeRateLimit = createRateLimiter(rateLimit);
@@ -267,7 +269,9 @@ if (isMain) {
     console.log(`城建设施健康平台已启动：${info.url}`);
     console.log(`管理端：${info.url}/admin/`);
     console.log(`公众端：${info.url}/citizen/`);
-    console.log('本地演示模式：AI结果由可解释规则生成，不构成正式安全鉴定。');
+    console.log(db.demoMode === true
+      ? '本地演示模式：AI结果由可解释规则生成，不构成正式安全鉴定。'
+      : '安全模式：AI结果仅为可解释规则初判，需专家复核，不构成正式安全鉴定。');
   } catch (error) {
     console.error('启动失败：', error.message);
     db.close();

@@ -1316,7 +1316,14 @@ export function buildRoutes(context) {
     return publicUser(user);
   }, 'public');
   add('GET', '/api/auth/demo-users', async () => {
-    if (db.demoMode !== true) throw notFound('演示模式未启用');
+    const listUsers = () => db.prepare(`SELECT id, name, username, role, role_label AS roleLabel, org
+      FROM users WHERE active = 1 ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, id`).all();
+    if (db.demoMode !== true) {
+      // 安全模式下这份清单只给用户名：不返回口令，也不写库。匿名请求既拿不到凭据，
+      // 也不能通过访问一个 GET 就改动 users 表。
+      if (db.roleDirectory !== true) throw notFound('演示模式未启用');
+      return listUsers().map(user => ({ ...user, demoPassword: null, passwordless: false }));
+    }
     if (!demoCredentialsPromise) {
       demoCredentialsPromise = (async () => {
         const rows = db.prepare(`SELECT id, username FROM users WHERE active = 1 AND role <> 'admin'
@@ -1355,13 +1362,13 @@ export function buildRoutes(context) {
       demoCredentialsPromise = null;
       throw error;
     }
-    return db.prepare(`SELECT id, name, username, role, role_label AS roleLabel, org
-      FROM users WHERE active = 1 ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, id`).all()
+    return listUsers()
       .map(user => ({
         ...user,
         demoPassword: user.role !== 'admin' && String(user.username || '').startsWith('demo-')
           ? demoPasswords.get(user.id) || null
-          : null
+          : null,
+        passwordless: true
       }));
   }, 'public');
   add('POST', '/api/auth/login', async (request, body, params, response) => {

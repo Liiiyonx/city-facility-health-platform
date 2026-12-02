@@ -125,6 +125,18 @@ npm start
 | Cookie | 本机 HTTP 用 `COOKIE_SECURE=false` | HTTPS 部署用 `COOKIE_SECURE=true` |
 | 对外暴露 | **禁止**暴露到公网 | 仅可信私网/VPN，或经审批的受控入口 |
 
+安全模式下可额外打开 `ROLE_DIRECTORY=true`，登录页会列出**角色账号清单**方便交付：
+
+| 配置 | `ROLE_DIRECTORY=false`（默认） | `ROLE_DIRECTORY=true` |
+| --- | --- | --- |
+| `/api/auth/demo-users` | 404，登录页不出现该面板 | 返回用户名、角色、姓名 |
+| 响应内容 | — | `demoPassword` 恒为 `null`、`passwordless` 恒为 `false` |
+| 匿名访问写库 | 否 | 否（该端点在清单模式下是纯只读） |
+| 免密登录 / 切身份 | 关闭 | 关闭，与默认一致 |
+| 口令来源 | — | `npm run role-accounts` 生成随机强口令并写入项目外的口令卡 |
+
+口令卡默认落在 `~/.qoder-cn/secrets/cityhealth-role-accounts.txt`（0600），脚本拒绝写进项目目录，也不把口令打印到终端。轮换与吊销：`npm run role-accounts -- --rotate`、`npm run role-accounts -- --revoke <账号id|all>`。详见 [部署手册](docs/DEPLOYMENT.md) 与 [运维手册](docs/OPERATIONS.md)。
+
 生产安全模式的最小配置：
 
 ```dotenv

@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import { openDatabase } from '../src/db.js';
 import { closeServer, createPlatformServer, listen } from '../src/server.js';
 
-async function startServer(t, { demoMode = false, seed = true } = {}) {
+async function startServer(t, { demoMode = false, roleDirectory = false, seed = true } = {}) {
   const uploadDir = mkdtempSync(join(tmpdir(), 'cityhealth-security-test-'));
   const db = openDatabase({ filename: ':memory:', seed });
-  const server = createPlatformServer({ db, uploadDir, demoMode });
+  const server = createPlatformServer({ db, uploadDir, demoMode, roleDirectory });
   t.after(async () => {
     await closeServer(server);
     rmSync(uploadDir, { recursive: true, force: true });
@@ -104,6 +104,7 @@ test('演示账号：一键填入凭据仅限演示模式且可真实登录', as
   assert.ok(government.demoPassword.length >= 10, '演示密码至少10个字符');
   assert.equal(concurrent.data.find(user => user.id === 'gov-1').demoPassword, government.demoPassword, '并发加载应返回同一组演示凭据');
   assert.equal(demoUsers.data.find(user => user.role === 'admin').demoPassword, null, '不得返回正式管理员密码');
+  assert.equal(demoUsers.data.every(user => user.passwordless === true), true, '演示模式必须声明免密可直入，前端据此区分两种清单');
   const custom = demoUsers.data.find(user => user.id === 'street-1');
   assert.equal(custom.username, 'custom-street', '不得覆盖自定义用户名');
   assert.equal(custom.demoPassword, null, '不得返回自定义账号密码');
@@ -122,6 +123,25 @@ test('演示账号：一键填入凭据仅限演示模式且可真实登录', as
   assert.equal(refreshed.data.find(user => user.id === 'gov-1').demoPassword, 'ChangedDemo!123', '演示账号改密后一键填入应返回新密码');
   const relogged = await login(url, government.username, 'ChangedDemo!123');
   assert.equal(relogged.user.id, 'gov-1');
+});
+
+test('角色清单：安全模式开启后只暴露用户名，不含口令、不写库、不免密', async (t) => {
+  const { db, url } = await startServer(t, { roleDirectory: true });
+  const snapshot = () => JSON.stringify(db.prepare('SELECT id, username, password_hash AS hash FROM users ORDER BY id').all());
+  const before = snapshot();
+  const response = await request(url, '/api/auth/demo-users');
+  assert.equal(response.status, 200, JSON.stringify(response.data));
+  assert.ok(Array.isArray(response.data) && response.data.length >= 9, '清单应覆盖全部活跃角色账号');
+  for (const user of response.data) {
+    for (const [key, value] of Object.entries(user)) {
+      if (/password/i.test(key) && key !== 'passwordless') assert.equal(value, null, `字段 ${key} 不得携带口令`);
+    }
+    assert.equal(user.passwordless, false, '安全模式不得声明免密');
+  }
+  assert.equal(snapshot(), before, '匿名 GET 清单不得改动 users 表');
+  assert.equal((await request(url, '/api/auth/demo', { method: 'POST', body: { userId: 'gov-1' } })).status, 403, '清单模式不得开放免密登录');
+  assert.equal((await request(url, '/api/session', { method: 'PUT', body: { userId: 'gov-1' } })).status, 403);
+  assert.equal((await request(url, '/api/facilities', { headers: { 'x-user-id': 'gov-1' } })).status, 403);
 });
 
 test('演示模式：管理员直接进入不触发首次改密阻断', async (t) => {

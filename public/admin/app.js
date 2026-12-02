@@ -574,10 +574,17 @@ async function loadSession() {
     try {
       const demoUsers = await api('/api/auth/demo-users');
       demoCredentials.clear();
-      demoUsers.forEach(user => demoCredentials.set(user.id, { username: user.username, password: user.demoPassword || '' }));
+      const passwordless = demoUsers.some(user => user.passwordless === true);
+      demoUsers.forEach(user => demoCredentials.set(user.id, {
+        username: user.username || '', password: user.demoPassword || '', passwordless: user.passwordless === true
+      }));
+      document.querySelector('#demo-access-title').textContent = passwordless ? '演示账号' : '角色账号';
+      document.querySelector('#demo-access-note').textContent = passwordless
+        ? '仅本地演示 · 点击一键填入账号密码' : '安全模式 · 点击填入用户名，口令见交付单';
       document.querySelector('#demo-access').hidden = false;
       document.querySelector('#demo-users').innerHTML = demoUsers.map(user =>
-        `<button type="button" data-demo-fill="${escapeHtml(user.id)}"><strong>${escapeHtml(user.roleLabel)}</strong><small>${escapeHtml(user.name)} · ${escapeHtml(user.username || '未设置用户名')}</small><em>${user.demoPassword ? '点击一键填入账号密码' : '点击直接进入演示'}</em></button>`).join('');
+        `<button type="button" data-demo-fill="${escapeHtml(user.id)}"><strong>${escapeHtml(user.roleLabel)}</strong><small>${escapeHtml(user.name)} · ${escapeHtml(user.username || '未开通登录')}</small><em>${user.demoPassword ? '点击一键填入账号密码' : user.passwordless ? '点击直接进入演示' : '点击填入用户名'}</em></button>`).join('');
+      document.querySelector('#demo-toggle').hidden = !passwordless;
       document.querySelector('#demo-toggle').dataset.userId = demoUsers.find(user => user.role === 'admin')?.id || demoUsers[0]?.id || '';
     } catch { document.querySelector('#demo-access').hidden = true; }
     return false;
@@ -1759,8 +1766,20 @@ document.querySelector('#demo-users').addEventListener('click', async event => {
   if (!button) return;
   const credentials = demoCredentials.get(button.dataset.demoFill);
   if (!credentials?.password) {
-    try { await enterDemoSession(button.dataset.demoFill); }
-    catch (error) { toast(error.message, 'error'); }
+    if (credentials?.passwordless) {
+      try { await enterDemoSession(button.dataset.demoFill); }
+      catch (error) { toast(error.message, 'error'); }
+      return;
+    }
+    if (!credentials?.username) {
+      toast('该角色尚未开通登录，请先执行 npm run role-accounts', 'error');
+      return;
+    }
+    document.querySelector('#login-username').value = credentials.username;
+    document.querySelector('#login-password').value = '';
+    document.querySelector('#login-error').textContent = '';
+    document.querySelector('#login-password').focus();
+    toast('已填入用户名，请从口令卡输入该角色口令');
     return;
   }
   document.querySelector('#login-username').value = credentials.username;

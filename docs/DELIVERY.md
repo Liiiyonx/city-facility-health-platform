@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 部署与运行 | Node 原生 HTTP 服务、原生 ES module、无运行时 npm 依赖、SQLite 自动初始化/迁移、Windows 启动脚本、Linux systemd、Nginx HTTPS 模板 | `src/server.js`、`src/db.js`、`deploy/` |
 | 身份认证 | scrypt 密码哈希、HttpOnly/SameSite Cookie、服务端会话、首次随机管理员密码文件、改密、账号停用、登录限流 | `src/auth.js`、`src/db.js`、`src/server.js` |
-| 演示身份 | 仅 `DEMO_MODE=true` 提供演示角色切换、登录页演示账号一键填入及测试身份头；演示密码按进程生成，不返回正式管理员密码；非演示模式关闭绕过 | `/api/auth/demo-users`、`/api/auth/demo` |
+| 演示身份 | 仅 `DEMO_MODE=true` 提供演示角色切换、登录页演示账号一键填入及测试身份头；演示密码按进程生成，不返回正式管理员密码；`DEMO_MODE=false` 时关闭全部绕过，`ROLE_DIRECTORY=true` 只额外列出角色用户名（不含口令、不写库） | `/api/auth/demo-users`、`/api/auth/demo`、`scripts/role-accounts.mjs` |
 | 请求安全 | Origin 校验、CSRF token、安全响应头、请求体限制、演示模式禁止直接非回环监听、附件大小/MIME/魔数/哈希校验 | `src/auth.js`、`src/attachments.js`、`src/server.js` |
 | 角色权限 | 政府、街道、社区、试点单位、专家、物业、维修、验收、管理员等角色；管理员覆盖；街道/社区数据范围；维修单位工单范围 | `src/auth.js`、`src/routes.js` |
 | 组织与账号 | 组织新增/停用、账号新增/停用、所属组织与角色设置、用户列表 | 管理端、`/api/users`、`/api/organizations` |

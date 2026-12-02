@@ -245,7 +245,38 @@ npm run restore -- --db data/backups/selected.sqlite --out data/restored/platfor
 - 管理员凭据泄露：通过另一名管理员停用/重置；所有管理员均不可用时，进入受控离线恢复流程，保留备份和双人记录，不使用应用后门。
 - Cookie/CSRF 泄露：撤销相关会话（改密/账号停用），检查 Origin 和反代配置；不要把 token 放进 URL 或日志。
 
-### 8.4 数据损坏与勒索类事件
+### 8.4 角色口令卡轮换与吊销
+
+安全模式下专家、政府、街道、社区、巡检、物业、施工、验收等角色使用 `npm run role-accounts` 建立的真实账号登录（用户名 `demo-<账号id>`），口令只存在于项目外的口令卡；服务器与仓库都不保留明文口令。人员变动、口令卡外发可疑、或到达周期（建议季度）时按下列流程处置。
+
+```bash
+# $NODE 为服务实际使用的 Node 绝对路径（见部署手册 3.2，本机部署为 /usr/local/bin/node）
+# 1) 换发全部角色口令（覆盖口令卡，旧口令立即失效）
+cd /opt/cityhealth
+sudo install -d -m 0700 -o cityhealth -g cityhealth /var/lib/cityhealth-secrets
+sudo -u cityhealth "$NODE" scripts/role-accounts.mjs \
+  --out /var/lib/cityhealth-secrets/role-accounts.txt --rotate
+
+# 2) 只吊销离岗角色，口令立即不可用（用户名与哈希一起清空）
+sudo -u cityhealth "$NODE" scripts/role-accounts.mjs --revoke expert-1
+```
+
+处置要求：
+
+- 口令卡通过受控渠道分发后**删除服务器侧副本**，不进版本库、不进工单、不进聊天记录。
+- 轮换与吊销都不会撤销已有会话；对可疑账号还需在管理端「用户与权限」停用，或等待会话自然过期。
+- 复核开通情况：管理端「用户与权限」列表可见用户名与状态；命令行核对（不依赖 `sqlite3` CLI）：
+
+  ```bash
+  sudo -u cityhealth "$NODE" -e 'const {DatabaseSync}=require("node:sqlite");
+    const d=new DatabaseSync("/opt/cityhealth/data/platform.sqlite");
+    for (const r of d.prepare("SELECT id, username, active, last_login_at FROM users ORDER BY role").all())
+      console.log(r.id, r.username || "未开通", r.active, r.last_login_at || "从未登录");'
+  ```
+- `--revoke all` 会让所有非管理员角色无法登录，属于紧急熔断，执行前先确认影响范围并通知业务方。
+- 若开启了 `ROLE_DIRECTORY=true`，登录页清单只反映用户名，轮换与吊销后**无需改前端配置**：清空的用户名会显示「未开通登录」。
+
+### 8.5 数据损坏与勒索类事件
 
 - 停止写入，镜像/保留故障磁盘和日志。
 - 使用最近可信备份在隔离环境恢复，核对迁移版本和附件哈希。

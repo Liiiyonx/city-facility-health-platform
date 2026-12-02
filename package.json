@@ -16,6 +16,7 @@
     "browser:check": "node scripts/browser-check.mjs",
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
+    "role-accounts": "node scripts/role-accounts.mjs",
     "video:narrate": "node scripts/demo-video-narration.mjs"
   }
 }

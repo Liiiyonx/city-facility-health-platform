@@ -13,6 +13,7 @@
 | 浏览器及版本 | 待填写 |
 | 访问地址 | 待填写（不记录密码） |
 | `DEMO_MODE` | 本机演示：`true`；私有安全验收：`false` |
+| `ROLE_DIRECTORY` | 默认 `false`（清单接口 404）；需向交付对象展示角色用户名时设 `true`，详见 SEC-14c/14d/14e |
 | `COOKIE_SECURE` | 纯 HTTP 本机：`false`；HTTPS：`true` |
 | `schema_migrations` 最大版本 | 本机从 `/api/health/detail` 读取（当前匿名接口；公网应被反代阻止）：待填写 |
 | 数据范围 | 仅合成/演示数据，无真实个人信息 |
@@ -91,7 +92,10 @@ npm run smoke
 | SEC-12 | 管理员停用账号/重置密码 | 该用户既有会话撤销，不能继续操作 | |
 | SEC-13 | 尝试停用或降级当前唯一管理员 | 拒绝，至少保留一个启用管理员 | |
 | SEC-14 | 本机演示模式查看登录页演示账号并点击政府/街道等账号 | 账号密码一键填入；提交后进入对应角色；管理员/自定义账号不返回演示密码 |
-| SEC-14b | 安全模式访问 `/api/auth/demo-users` | 404，不返回演示账号或凭据 | |
+| SEC-14b | 安全模式访问 `/api/auth/demo-users` | 404，不返回演示账号或凭据 |
+| SEC-14c | `DEMO_MODE=false` + `ROLE_DIRECTORY=true` 访问 `/api/auth/demo-users` | 只返回用户名/角色，`demoPassword` 恒为 `null`、`passwordless` 恒为 `false`；响应不含任何口令卡口令；匿名访问前后 `users` 表逐字节一致 |
+| SEC-14d | 上述模式登录页点击角色账号 | 标题为“角色账号”，提示从口令卡输入；只填入用户名、口令框保持为空、免密切换按钮隐藏；`POST /api/auth/demo` 与 `PUT /api/session` 仍 403 |
+| SEC-14e | 角色口令卡中的口令登录 | 登录成功且身份与清单一致，业务数据按角色范围返回（如专家复核队列只含本人任务） |
 | SEC-15 | 演示模式直接绑定 `0.0.0.0` | 启动被拒绝；改为回环 + 反代 | |
 
 ## 4. 设施台账与主数据
